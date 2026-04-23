@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>NanoGuard | Audio-Enhanced NDT</title>
+    <style>
+        :root { --neon: #00ffcc; --bg: #0b0e14; }
+        body { background: var(--bg); color: #fff; font-family: 'Segoe UI', monospace; display: flex; flex-direction: column; align-items: center; margin: 0; }
+        .hero { background: #161b22; width: 100%; padding: 20px; text-align: center; border-bottom: 2px solid var(--neon); }
+        .container { display: flex; gap: 30px; padding: 40px; align-items: flex-start; }
+        .viewfinder { position: relative; width: 520px; height: 350px; border: 2px solid #30363d; border-radius: 12px; background: #000; overflow: hidden; }
+        video, img { width: 100%; height: 100%; object-fit: contain; }
+        .scanner-bar { position: absolute; top: 0; width: 100%; height: 4px; background: var(--neon); box-shadow: 0 0 15px var(--neon); display: none; animation: slide 2s infinite ease-in-out; }
+        @keyframes slide { 0% {top:0%} 50% {top:100%} 100% {top:0%} }
+        .panel { width: 450px; background: #161b22; padding: 25px; border-radius: 12px; border-top: 5px solid var(--neon); }
+        .stat { display: flex; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid #21262d; }
+        .val { color: var(--neon); font-weight: bold; }
+        button, .up-btn { background: none; border: 1px solid var(--neon); color: var(--neon); padding: 12px 25px; cursor: pointer; margin: 10px 5px; font-weight: bold; transition: 0.3s; display: inline-block; }
+        button:hover { background: var(--neon); color: #000; }
+    </style>
+</head>
+<body>
+
+<div class="hero"><h1>NANOGUARD ANALYZER + AUDIO</h1></div>
+
+<div class="container">
+    <div>
+        <div class="viewfinder">
+            <div class="scanner-bar" id="sb"></div>
+            <video id="v" autoplay></video>
+            <img id="i" style="display:none">
+        </div>
+        <button onclick="start()">ACTIVATE</button>
+        <button onclick="scan()">SCAN SURFACE</button>
+        <label class="up-btn">UPLOAD <input type="file" id="f" hidden onchange="file(event)"></label>
+    </div>
+
+    <div class="panel">
+        <h3 style="margin:0 0 15px 0; color:var(--neon)">SENSORY DASHBOARD</h3>
+        <div class="stat"><span>MATERIAL AUTH:</span><span id="d1" class="val">READY</span></div>
+        <div class="stat"><span>OXIDATION:</span><span id="d2" class="val">0.00%</span></div>
+        <div class="stat"><span>ACOUSTIC:</span><span id="d3" class="val">---</span></div>
+        <div class="stat"><span>SIGNATURE:</span><span id="d4" class="val">---</span></div>
+        <div class="stat" style="border:none"><span>ACTION:</span><span id="d5" class="val">IDLE</span></div>
+    </div>
+</div>
+
+<script>
+    const v=document.getElementById('v'), i=document.getElementById('i'), b=document.getElementById('sb');
+    
+    // Audio Context for Generating "Perfect" Beeps (No MP3 files needed!)
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+    function playSound(freq, type, duration) {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+    }
+
+    async function start() { 
+        audioCtx.resume(); // Unlock audio on user click
+        const s=await navigator.mediaDevices.getUserMedia({video:true}); 
+        v.srcObject=s; v.style.display="block"; i.style.display="none"; 
+    }
+    
+    function file(event) {
+        const reader = new FileReader();
+        const fileData = event.target.files[0];
+        if (!fileData) return;
+        reader.onload = (f) => { v.style.display = 'none'; i.style.display = 'block'; i.src = f.target.result; process(f.target.result); };
+        reader.readAsDataURL(fileData);
+    }
+
+    function scan() {
+        const c=document.createElement('canvas'); c.width=v.videoWidth; c.height=v.videoHeight;
+        c.getContext('2d').drawImage(v,0,0);
+        process(c.toDataURL('image/jpeg'));
+    }
+
+    async function process(raw) {
+        b.style.display="block";
+        // Start a subtle "Scanning" hum
+        playSound(150, 'sine', 0.5);
+
+        try {
+            const res = await fetch('http://127.0.0.1:5000/analyze', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({image: raw})
+            });
+            const d = await res.json();
+            
+            if(d.status === "INVALID") {
+                document.getElementById('d1').innerText = "FAILED - NON METALLIC";
+                document.getElementById('d2').innerText = "0.00%";
+                document.getElementById('d5').innerText = "Error: Invalid Surface.";
+                // ERROR SOUND: Low Buzz
+                playSound(100, 'sawtooth', 0.4);
+            } else {
+                document.getElementById('d1').innerText = "VERIFIED FERROUS";
+                document.getElementById('d2').innerText = d.percentage + "%";
+                document.getElementById('d3').innerText = d.acoustic;
+                document.getElementById('d4').innerText = d.spectro;
+                document.getElementById('d5').innerText = d.recommendation;
+
+                if (parseFloat(d.percentage) > 8) {
+                    // CRITICAL ALARM: High Alert Beeps
+                    playSound(880, 'square', 0.2);
+                    setTimeout(() => playSound(880, 'square', 0.2), 300);
+                } else {
+                    // SUCCESS BEEP: Clear high note
+                    playSound(440, 'sine', 0.2);
+                }
+            }
+        } catch(err) { console.error(err); }
+        setTimeout(()=>b.style.display="none", 1500);
+    }
+    start();
+</script>
+</body>
+</html>
